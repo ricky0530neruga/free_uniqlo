@@ -20,8 +20,8 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           MAIL_TO: rickykao@livemail.tw
-          GOOGLE_API_URL: ${{ secrets.GOOGLE_API_URL }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GOOGLE_MODEL: ${{ vars.GOOGLE_MODEL }}
       - name: Save price state
         run: |
           git config user.name github-actions

@@ -8,6 +8,10 @@
 - `SMTP_PORT`：通常 `587`
 - `SMTP_USER`：寄件信箱
 - `SMTP_PASSWORD`：SMTP app password（不要放一般登入密碼）
-- `GOOGLE_API_URL`、`GOOGLE_API_KEY`：選用，供未來接 Google API 判斷價格
+- `GOOGLE_API_KEY`：在 [Google AI Studio](https://aistudio.google.com/apikey) 建立 Gemini API 金鑰，再加入 GitHub Actions Secret。
+
+設定金鑰後，程式會用 Gemini 的 URL Context 和 Google 搜尋查詢 UNIQLO 台灣官網目前售價，並與 `original_price` 比較。找不到同一商品的官網售價時，Actions 會記錄警告並繼續處理其他商品。未設定金鑰時，程式會直接讀取商品頁 HTML。
+
+預設模型為 `gemini-3.5-flash-lite`。若需要換模型，可在 Actions Variables 設定 `GOOGLE_MODEL`。Gemini 查詢可能依帳戶方案計費。
 
 Actions 每 30 分鐘執行一次，也可手動執行。首次執行前請先把每項商品的原價填好。
