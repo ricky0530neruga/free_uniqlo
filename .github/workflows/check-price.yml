@@ -3,13 +3,18 @@ on:
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
+    inputs:
+      verified_prices:
+        description: 'Optional JSON snapshot freshly fetched from the UNIQLO Taiwan API'
+        type: string
+        required: false
 permissions:
   contents: write
 concurrency:
   group: uniqlo-price-state-${{ github.ref }}
 jobs:
   check:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.verified_prices && 'ubuntu-latest' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -25,6 +30,7 @@ jobs:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY || secrets.GEMINI_API_KEY }}
           GOOGLE_MODEL: ${{ vars.GOOGLE_MODEL }}
           GOOGLE_SEARCH_ENABLED: ${{ vars.GOOGLE_SEARCH_ENABLED }}
+          VERIFIED_PRICES: ${{ inputs.verified_prices }}
       - name: Save price state
         run: |
           git config user.name github-actions

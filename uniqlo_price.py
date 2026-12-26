@@ -1,4 +1,5 @@
 import json, os, re, smtplib, ssl
+from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -125,16 +126,37 @@ def send_email(subject, body):
         server.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
         server.send_message(msg)
 
+
+def load_verified_prices(snapshot_text):
+    if not snapshot_text:
+        return None
+    snapshot = json.loads(snapshot_text)
+    fetched_at = datetime.fromisoformat(snapshot["fetched_at"])
+    age = datetime.now(timezone.utc) - fetched_at
+    if not -timedelta(minutes=1) <= age <= timedelta(minutes=15):
+        raise ValueError("手動傳入的官網快照已過期或時間不正確")
+    prices = snapshot["prices"]
+    if set(prices) != {product_code(product["url"]) for product in PRODUCTS} or any(
+        type(price) is not int or price <= 0 for price in prices.values()
+    ):
+        raise ValueError("手動傳入的官網快照須包含全部商品及有效的台幣售價")
+    return prices
+
+
 def main():
     state = json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else {}
     api_key = os.getenv("GOOGLE_API_KEY", "").strip()
+    verified_prices = load_verified_prices(os.getenv("VERIFIED_PRICES", ""))
     deals = []
     checked = 0
     for product in PRODUCTS:
         url = product["url"]
         code = product_code(url) or url
         try:
-            price, source = current_price(url, api_key)
+            if verified_prices is None:
+                price, source = current_price(url, api_key)
+            else:
+                price, source = verified_prices[code], "手動傳入的 UNIQLO 官網資料快照"
         except (requests.RequestException, ValueError) as error:
             print(f"::warning::{code} 查價失敗：{error}")
             continue

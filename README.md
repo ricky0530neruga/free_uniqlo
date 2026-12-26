@@ -17,3 +17,5 @@
 Gemini 專案若有 Google 搜尋額度，可在 Actions Variables 設定 `GOOGLE_SEARCH_ENABLED` 為 `true`，讓查價時也能使用搜尋。
 
 Actions 每 30 分鐘執行一次，也可手動執行。首次執行前請先把每項商品的原價填好。
+
+GitHub runner 暫時連不上官網時，可從能連線的環境查詢官網，再用 `verified_prices` 手動傳入完整快照。格式為 JSON，包含 ISO 8601 UTC 時間 `fetched_at`，以及以商品代碼為鍵、台幣正整數售價為值的 `prices` 物件。快照有效時間為 15 分鐘，排程仍會自行查價。
