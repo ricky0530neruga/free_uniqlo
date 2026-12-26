@@ -3,41 +3,10 @@ from email.mime.text import MIMEText
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 import requests
-from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, sync_playwright
 
 ROOT = Path(__file__).parent
 PRODUCTS = json.loads((ROOT / "products.json").read_text(encoding="utf-8"))
 STATE_FILE = ROOT / "last_prices.json"
-
-TAIWAN_PRICE = re.compile(r"^\s*NT\$\s*([1-9][0-9]*(?:,[0-9]{3})*)\s*$")
-
-
-def browser_price(url):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel="chromium")
-        try:
-            page = browser.new_page(locale="zh-TW")
-            response = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
-            if response is None or not response.ok or not matches_product(page.url, url):
-                raise ValueError("官網未開啟指定商品頁")
-            fields = page.locator(".product-detail-list-price-main .h-currency:visible").filter(
-                has_text=TAIWAN_PRICE
-            )
-            try:
-                fields.first.wait_for(state="visible", timeout=25_000)
-            except BrowserTimeout as error:
-                rendered = page.locator(".product-detail-list-price-main").count()
-                raise ValueError(f"官網未載入可讀取的現價（現價欄位數量 {rendered}）") from error
-            prices = {
-                int(match.group(1).replace(",", ""))
-                for text in fields.all_inner_texts()
-                if (match := TAIWAN_PRICE.fullmatch(text))
-            }
-            if len(prices) != 1 or not matches_product(page.url, url):
-                raise ValueError("官網未顯示可確認的單一商品售價")
-            return prices.pop()
-        finally:
-            browser.close()
 
 def product_code(url):
     return parse_qs(urlparse(url).query).get("productCode", [None])[0]
@@ -52,6 +21,30 @@ def matches_product(source_url, product_url):
         return False
     code = product_code(product_url)
     return product_code(source_url) == code
+
+
+def uniqlo_price(url):
+    code = product_code(url)
+    if not code or not matches_product(url, url):
+        raise ValueError("網址缺少 UNIQLO 商品代碼")
+    response = requests.get(
+        "https://d.uniqlo.com/tw/p/product/detail",
+        params={"productCode": code, "distribution": "EXPRESS", "type": "DETAIL"},
+        timeout=(5, 15),
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("success") is not True:
+        raise ValueError("UNIQLO 官網未回傳商品資料")
+    prices = {
+        row["price"]
+        for product in (payload.get("resp") or [])
+        for row in (product.get("spuInfo", {}).get("rows") or [])
+        if row.get("productCode") == code and type(row.get("price")) is int and row["price"] > 0
+    }
+    if len(prices) != 1:
+        raise ValueError("UNIQLO 官網未回傳可確認的單一售價")
+    return prices.pop()
 
 
 def google_price(url, api_key):
@@ -95,11 +88,11 @@ def google_price(url, api_key):
 
 def current_price(url, api_key):
     try:
-        return browser_price(url), "UNIQLO 官網／Chromium"
-    except (BrowserError, ValueError) as error:
+        return uniqlo_price(url), "UNIQLO 官網資料"
+    except (requests.RequestException, ValueError) as error:
         if not api_key:
             raise
-        print(f"{product_code(url) or url} Chromium 查價未完成：{error}，改用 Gemini 查詢")
+        print(f"{product_code(url) or url} 官網查價未完成：{error}，改用 Gemini 查詢")
     return google_price(url, api_key), "Gemini"
 
 def send_email(subject, body):
@@ -120,7 +113,7 @@ def main():
         code = product_code(url) or url
         try:
             price, source = current_price(url, api_key)
-        except (BrowserError, requests.RequestException, ValueError) as error:
+        except (requests.RequestException, ValueError) as error:
             print(f"::warning::{code} 查價失敗：{error}")
             continue
         checked += 1
