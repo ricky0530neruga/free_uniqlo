@@ -1,4 +1,4 @@
-import json, os, re, smtplib
+import json, os, re, smtplib, ssl
 from email.mime.text import MIMEText
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, urlencode
@@ -31,6 +31,7 @@ def uniqlo_price(url):
     response = requests.get(
         PRODUCT_API,
         params={"productCode": code, "distribution": "EXPRESS", "type": "DETAIL"},
+        headers={"Accept": "application/json", "Accept-Language": "zh-TW", "Referer": url},
         timeout=(5, 8),
     )
     response.raise_for_status()
@@ -109,11 +110,19 @@ def current_price(url, api_key):
     return google_price(url, api_key), "Gemini"
 
 def send_email(subject, body):
-    host, port = os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT", "587"))
-    msg = MIMEText(body, "plain", "utf-8"); msg["Subject"] = subject
+    host, port = os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT") or "587")
+    tls = ssl.create_default_context()
+    msg = MIMEText(body, "plain", "utf-8")
+    msg["Subject"] = subject
     msg["From"], msg["To"] = os.environ["SMTP_USER"], os.environ["MAIL_TO"]
-    with smtplib.SMTP(host, port) as server:
-        server.starttls(); server.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+    connection = (
+        smtplib.SMTP_SSL(host, port, context=tls, timeout=20)
+        if port == 465 else smtplib.SMTP(host, port, timeout=20)
+    )
+    with connection as server:
+        if port != 465:
+            server.starttls(context=tls)
+        server.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
         server.send_message(msg)
 
 def main():
@@ -132,13 +141,16 @@ def main():
         checked += 1
         original_price = product["original_price"]
         print(f"{code} 目前售價 NT$ {price:,}，設定原價 NT$ {original_price:,}（{source}）")
-        if 0 < price < original_price and str(state.get(code)) != str(price):
+        previous = state.get(code)
+        notified_price = previous.get("notified_price") if isinstance(previous, dict) else None
+        if 0 < price < original_price and notified_price != price:
             deals.append(f"{code}\n目前價格：NT$ {price:,}\n原價：NT$ {original_price:,}\n{url}")
-        state[code] = price
+        state[code] = {"price": price, "notified_price": price if 0 < price < original_price else None}
     if not checked:
         raise SystemExit("本次沒有成功取得任何商品售價。請查看各品項的查價紀錄。")
     if deals:
         send_email("UNIQLO 特價通知", "\n\n".join(deals))
+        print(f"已寄出特價通知（{len(deals)} 件）")
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 if __name__ == "__main__": main()

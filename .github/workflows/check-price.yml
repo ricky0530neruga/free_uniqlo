@@ -5,9 +5,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: uniqlo-price-state-${{ github.ref }}
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
