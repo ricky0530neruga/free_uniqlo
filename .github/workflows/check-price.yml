@@ -22,6 +22,7 @@ jobs:
           MAIL_TO: rickykao@livemail.tw
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY || secrets.GEMINI_API_KEY }}
           GOOGLE_MODEL: ${{ vars.GOOGLE_MODEL }}
+          GOOGLE_SEARCH_ENABLED: ${{ vars.GOOGLE_SEARCH_ENABLED }}
       - name: Save price state
         run: |
           git config user.name github-actions
