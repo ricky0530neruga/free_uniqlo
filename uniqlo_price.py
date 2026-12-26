@@ -3,21 +3,37 @@ from email.mime.text import MIMEText
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 import requests
-from bs4 import BeautifulSoup
+from playwright.sync_api import Error as BrowserError, sync_playwright
 
 ROOT = Path(__file__).parent
 PRODUCTS = json.loads((ROOT / "products.json").read_text(encoding="utf-8"))
 STATE_FILE = ROOT / "last_prices.json"
 
-def extract_price(html):
-    soup = BeautifulSoup(html, "html.parser")
-    text = soup.get_text(" ", strip=True)
-    patterns = [r'"price"\s*:\s*"?([0-9,]+)', r'(?:NT\$|NTD|TWD|價格)\s*([0-9,]+)']
-    for pattern in patterns:
-        match = re.search(pattern, html, re.I) or re.search(pattern, text, re.I)
-        if match:
-            return int(match.group(1).replace(',', ''))
-    raise ValueError("找不到商品價格，可能需要更新解析規則")
+TAIWAN_PRICE = re.compile(r"^\s*NT\$\s*([1-9][0-9]*(?:,[0-9]{3})*)\s*$")
+
+
+def browser_price(url):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(locale="zh-TW")
+            response = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+            if response is None or not response.ok or not matches_product(page.url, url):
+                raise ValueError("官網未開啟指定商品頁")
+            fields = page.locator(".product-detail-list-price-main .h-currency:visible").filter(
+                has_text=TAIWAN_PRICE
+            )
+            fields.first.wait_for(state="visible", timeout=20_000)
+            prices = {
+                int(match.group(1).replace(",", ""))
+                for text in fields.all_inner_texts()
+                if (match := TAIWAN_PRICE.fullmatch(text))
+            }
+            if len(prices) != 1 or not matches_product(page.url, url):
+                raise ValueError("官網未顯示可確認的單一商品售價")
+            return prices.pop()
+        finally:
+            browser.close()
 
 def product_code(url):
     return parse_qs(urlparse(url).query).get("productCode", [None])[0]
@@ -73,10 +89,11 @@ def google_price(url, api_key):
 
 def current_price(url, api_key):
     if api_key:
-        return google_price(url, api_key)
-    response = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
-    response.raise_for_status()
-    return extract_price(response.text)
+        try:
+            return google_price(url, api_key), "Gemini"
+        except (requests.RequestException, ValueError) as error:
+            print(f"{product_code(url) or url} Gemini 查價未完成：{error}，改用 Chromium 讀取官網")
+    return browser_price(url), "UNIQLO 官網／Chromium"
 
 def send_email(subject, body):
     host, port = os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT", "587"))
@@ -95,19 +112,18 @@ def main():
         url = product["url"]
         code = product_code(url) or url
         try:
-            price = current_price(url, api_key)
-        except (requests.RequestException, ValueError) as error:
+            price, source = current_price(url, api_key)
+        except (BrowserError, ValueError) as error:
             print(f"::warning::{code} 查價失敗：{error}")
             continue
         checked += 1
         original_price = product["original_price"]
-        print(f"{code} 目前售價 NT$ {price:,}，設定原價 NT$ {original_price:,}")
+        print(f"{code} 目前售價 NT$ {price:,}，設定原價 NT$ {original_price:,}（{source}）")
         if 0 < price < original_price and str(state.get(code)) != str(price):
             deals.append(f"{code}\n目前價格：NT$ {price:,}\n原價：NT$ {original_price:,}\n{url}")
         state[code] = price
     if not checked:
-        hint = "請檢查 Gemini API 金鑰及商品網址。" if api_key else "請設定 GOOGLE_API_KEY 啟用 Gemini 查價。"
-        raise SystemExit(f"本次沒有成功取得任何商品售價。{hint}")
+        raise SystemExit("本次沒有成功取得任何商品售價。請查看各品項的查價紀錄。")
     if deals:
         send_email("UNIQLO 特價通知", "\n\n".join(deals))
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
